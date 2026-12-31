@@ -1,4 +1,3 @@
 {
-  "enabled": true,
-  "serverUrl": "https://party.philforge.com/v2/"
+  "enabled": false
 }

@@ -1,6 +1,17 @@
 <!doctype html>
 <html lang="en" translate="no" data-game-mode="standalone" data-pvp-fair-ui="false">
   <head>
+    <script>
+(function(){
+  if(!Object.hasOwn)Object.hasOwn=function(o,k){return Object.prototype.hasOwnProperty.call(o,k);};
+  if(!Array.prototype.at)Array.prototype.at=function(i){i=Math.trunc(i)||0;return i<0?this[Math.max(0,this.length+i)]:this[i];};
+  if(!String.prototype.at)String.prototype.at=function(i){i=Math.trunc(i)||0;return i<0?this[Math.max(0,this.length+i)]:this[i];};
+  if(!Array.prototype.findLast)Array.prototype.findLast=function(f,t){for(var i=this.length-1;i>=0;i--)if(f.call(t,this[i],i,this))return this[i];};
+  if(!Array.prototype.findLastIndex)Array.prototype.findLastIndex=function(f,t){for(var i=this.length-1;i>=0;i--)if(f.call(t,this[i],i,this))return i;return -1;};
+  if(typeof AbortSignal!=="undefined"&&!AbortSignal.timeout)AbortSignal.timeout=function(ms){var c=new AbortController();setTimeout(function(){c.abort(new DOMException("TimeoutError","TimeoutError"));},ms);return c.signal;};
+  try{delete Navigator.prototype.serviceWorker;}catch(e){}
+})();
+</script>
     <meta charset="UTF-8" />
     <!-- el juego trae su propio inglés: el traductor del navegador rompía textos («+1 VIT» salía como «+1 years») -->
     <meta name="google" content="notranslate" />
@@ -17,9 +28,6 @@
     <link rel="icon" type="image/png" sizes="64x64" href="app-icons/favicon-ro-64.png" />
     <link rel="icon" href="favicon.ico" sizes="any" />
     <link rel="apple-touch-icon" href="app-icons/app-ro-apple-180.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@600;700;800;900&family=Cinzel:wght@900&family=Cinzel+Decorative:wght@900&display=swap" />
     <title>RO Survivors⁠​​‌​​‌​​​‌​​‌‌‌‌‌​‌​‌​‌‌‌‌​‌‌‌‌‌⁠ · Free Ragnarok Online–inspired survivors game in your browser</title>
     <!-- vista previa al compartir el enlace (Reddit, Discord, X...): URLs absolutas al dominio final -->
     <meta name="description" content="RO Survivors: a free, unofficial Ragnarok Online–inspired survivors game. Play in your browser, no sign-up: pick a job, survive the hordes and meet other players in Prontera." />

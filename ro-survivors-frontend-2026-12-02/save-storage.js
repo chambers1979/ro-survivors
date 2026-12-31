@@ -374,4 +374,4 @@ export async function progressSaved(storage = progressStorage, limit = 10000) {
 }
 
 // Hydrate before the first character read or authentication callback.
-export const progressStorage = globalThis.window === globalThis ? await initialize() : undefined;
+export const progressStorage = globalThis.window === globalThis ? localStorage : undefined;
