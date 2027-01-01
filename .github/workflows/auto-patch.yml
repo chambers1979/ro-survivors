@@ -1,0 +1,49 @@
+name: Auto Sync & Patch
+
+# 定时把上游最新代码同步到自有仓库，并在同一个原子提交里应用数值补丁。
+# 不使用 GitHub 网页 Sync fork（三方合并必然冲突），也不克隆 190MB 游戏文件。
+# 只拉取脚本文件；同步时排除上游 .github/ 与自动化脚本，保留本仓库文件，
+# 因此内置 GITHUB_TOKEN 即具备所需权限（无需配置 PAT）。
+# 首次使用需把 .github/workflows/auto-patch.yml、auto_patch_fork.py、
+# update_apk.py、数值调整.py 提交到本仓库 main，并在 Actions 页面启用本工作流。
+
+on:
+  schedule:
+    # 每小时第 13 分，避开整点高峰
+    - cron: '13 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-patch-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  sync-and-patch:
+    if: github.repository == 'chambers1979/ro-survivors'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Fetch sync scripts only
+        uses: actions/checkout@v6
+        with:
+          path: tools
+          fetch-depth: 1
+          persist-credentials: false
+          sparse-checkout: |
+            update_apk.py
+            数值调整.py
+            auto_patch_fork.py
+
+      - name: Sync upstream and apply stats patch
+        working-directory: tools
+        env:
+          GITHUB_TOKEN: ${{ secrets.PATCH_TOKEN || github.token }}
+        run: python auto_patch_fork.py
