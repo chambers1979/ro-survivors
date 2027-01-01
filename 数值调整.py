@@ -792,7 +792,8 @@ def do_export_patch(path, cfg=None):
     }
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(out, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    # 统一 LF 换行：保证 Windows 本地与 Linux Actions 算出的 rulesSha256 一致
+    p.write_bytes((json.dumps(out, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     print("已导出 %d 条补丁规则（数值 %d + 离线适配 %d）：%s"
           % (len(rules), len(HOOKS), len(rules) - len(HOOKS), p))
     return out
