@@ -46,6 +46,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -132,11 +133,18 @@ def api_request(method, path, data=None, token=None, timeout=90):
     if body is not None:
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        raw = r.read()
-        if r.headers.get("Content-Encoding", "").lower() == "gzip":
-            raw = gzip.decompress(raw)
-        return json.loads(raw.decode("utf-8")) if raw else {}
+    for attempt in range(3):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                raw = r.read()
+                if r.headers.get("Content-Encoding", "").lower() == "gzip":
+                    raw = gzip.decompress(raw)
+                return json.loads(raw.decode("utf-8")) if raw else {}
+        except urllib.error.HTTPError as exc:
+            if exc.code in (500, 502, 503, 504) and attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            raise
 
 
 RAW_MIRROR_ONLY = False
@@ -318,26 +326,13 @@ def sync_upstream_to_fork(upstream_repo, fork_repo, branch, config=None, dry_run
         e["path"]: e for e in upstream_tree["tree"]
         if e.get("type") == "blob" and not is_own_tool(e["path"])
     }
-    own_workflows = {
+    fork_entries = {
         e["path"]: e for e in fork_tree["tree"]
-        if e.get("type") == "blob" and is_own_tool(e["path"])
+        if e.get("type") == "blob" and not is_own_tool(e["path"])
+        and e["path"] != PATCH_META
     }
-    content_digest = hashlib.sha256(json.dumps(
-        sorted((p, e["sha"]) for p, e in tree_entries.items()),
-        ensure_ascii=False,
-    ).encode("utf-8")).hexdigest()
 
     rules, rules_digest = export_rules(config)
-    meta = {
-        "upstreamCommit": upstream_sha,
-        "rulesSha256": rules_digest,
-        "rulesVersion": 2,
-        "ruleCount": len(rules),
-        "contentDigest": content_digest,
-        "patchedBy": "update_apk.py",
-        "patchedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
-    }
-    meta_bytes = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
 
     # 幂等检查：自有仓库已含当前上游 + 相同规则，且没有需要重算的提交
     last_push_file = CACHE / "last-fork-push.json"
@@ -386,25 +381,47 @@ def sync_upstream_to_fork(upstream_repo, fork_repo, branch, config=None, dry_run
         print("[dry-run] 未推送仓库", flush=True)
         return fork_head, upstream_sha
 
-    # 通过 Git Data API 构造完整目标树并 force 覆盖 main，无需克隆 400MB 仓库，
-    # 也不会与自有仓库的补丁提交产生合并冲突
-    entries = {}
-    for rel, e in tree_entries.items():
-        entries[rel] = {"path": rel, "mode": e["mode"], "type": "blob", "sha": e["sha"]}
-    for rel, e in own_workflows.items():
-        entries[rel] = {"path": rel, "mode": e["mode"], "type": "blob", "sha": e["sha"]}
+    # 以自有仓库当前 tree 为 base，只提交差异条目（含删除上游已移除的文件），
+    # 实现覆盖式同步且避免 13000+ 条目的大请求体触发 GitHub 502
+    target = {rel: (e["mode"], e["sha"]) for rel, e in tree_entries.items()}
     for rel, content in sorted(patched.items()):
         blob = api_request("POST", f_api + "/git/blobs", {
             "content": base64.b64encode(content).decode("ascii"), "encoding": "base64"
         }, token=token)
-        entries[rel] = {"path": rel, "mode": "100644", "type": "blob", "sha": blob["sha"]}
+        target[rel] = ("100644", blob["sha"])
+
+    ops = {}
+    for rel, (mode, sha) in target.items():
+        cur = fork_entries.get(rel)
+        if cur is None or cur["mode"] != mode or cur["sha"] != sha:
+            ops[rel] = {"path": rel, "mode": mode, "type": "blob", "sha": sha}
+    for rel in fork_entries:
+        if rel not in target:
+            ops[rel] = {"path": rel, "mode": "100644", "type": "blob", "sha": None}
+
+    content_digest = hashlib.sha256(json.dumps(
+        sorted((p, sha) for p, (_, sha) in target.items()),
+        ensure_ascii=False,
+    ).encode("utf-8")).hexdigest()
+    meta = {
+        "upstreamCommit": upstream_sha,
+        "rulesSha256": rules_digest,
+        "rulesVersion": 2,
+        "ruleCount": len(rules),
+        "contentDigest": content_digest,
+        "patchedBy": "update_apk.py",
+        "patchedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    meta_bytes = (json.dumps(meta, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
     meta_blob = api_request("POST", f_api + "/git/blobs", {
         "content": base64.b64encode(meta_bytes).decode("ascii"), "encoding": "base64"
     }, token=token)
-    entries[PATCH_META] = {"path": PATCH_META, "mode": "100644", "type": "blob", "sha": meta_blob["sha"]}
+    ops[PATCH_META] = {"path": PATCH_META, "mode": "100644", "type": "blob", "sha": meta_blob["sha"]}
 
+    print("差异条目 %d 个（补丁 %d 个）" % (len(ops), len(patched)), flush=True)
+    head_commit = api_request("GET", f_api + "/git/commits/" + fork_head, token=token)
     new_tree = api_request("POST", f_api + "/git/trees", {
-        "tree": list(entries.values())
+        "base_tree": head_commit["tree"]["sha"], "tree": list(ops.values())
     }, token=token)
     parents = [fork_head] if fork_head == upstream_sha else [fork_head, upstream_sha]
     commit = api_request("POST", f_api + "/git/commits", {

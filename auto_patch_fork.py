@@ -155,22 +155,24 @@ def main():
     if upstream_tree.get("truncated") or fork_tree.get("truncated"):
         raise RuntimeError("GitHub 文件树不完整（truncated），请重试")
 
-    # 以「上游文件树（排除自有工具与工作流）+ 自有仓库工具与工作流」构造目标树
+    # 上游游戏文件树（排除自有工具与工作流）
     tree_entries = {
         e["path"]: e for e in upstream_tree["tree"]
         if e.get("type") == "blob" and not U.is_own_tool(e["path"])
     }
-    own_workflows = {
+    # 自有仓库当前游戏文件树（排除自有工具与补丁元数据）
+    fork_entries = {
         e["path"]: e for e in fork_tree["tree"]
-        if e.get("type") == "blob" and U.is_own_tool(e["path"])
+        if e.get("type") == "blob" and not U.is_own_tool(e["path"])
+        and e["path"] != U.PATCH_META
     }
-    expected_digest = digest_entries(tree_entries)
+    fork_digest = digest_entries(fork_entries)
 
     rules, rules_digest = U.export_rules(args.config)
     last_meta = read_meta(f_api, fork_tree, token)
     if (last_meta.get("upstreamCommit") == upstream_sha
             and last_meta.get("rulesSha256") == rules_digest
-            and last_meta.get("contentDigest") == expected_digest):
+            and last_meta.get("contentDigest") == fork_digest):
         print("自有仓库已是最新：上游 %s + 数值规则 %s，无需提交。" % (
             upstream_sha[:12], rules_digest[:12]), flush=True)
         summary("自有仓库已是最新，未产生新提交。上游 `%s`。" % upstream_sha[:12])
@@ -201,24 +203,31 @@ def main():
         if marker not in text:
             raise RuntimeError("数值校验失败：补丁后代码缺少标记 %s，已中止" % marker)
 
-    # 构造完整目标树（不带 base_tree，实现真正的覆盖式同步）
-    entries = {}
-    for rel, e in tree_entries.items():
-        entries[rel] = {"path": rel, "mode": e["mode"], "type": "blob", "sha": e["sha"]}
-    for rel, e in own_workflows.items():
-        entries[rel] = {"path": rel, "mode": e["mode"], "type": "blob", "sha": e["sha"]}
+    # 以自有仓库当前 tree 为 base，仅提交差异条目（含删除上游已移除的文件），
+    # 既能真正覆盖对齐上游，又避免提交 13000+ 条目的大请求体触发 GitHub 502
+    target = {rel: (e["mode"], e["sha"]) for rel, e in tree_entries.items()}
     for rel, content in sorted(patched.items()):
         blob = U.api_request("POST", f_api + "/git/blobs", {
             "content": base64.b64encode(content).decode("ascii"), "encoding": "base64"
         }, token=token)
-        entries[rel] = {"path": rel, "mode": "100644", "type": "blob", "sha": blob["sha"]}
+        target[rel] = ("100644", blob["sha"])
 
+    ops = {}
+    for rel, (mode, sha) in target.items():
+        cur = fork_entries.get(rel)
+        if cur is None or cur["mode"] != mode or cur["sha"] != sha:
+            ops[rel] = {"path": rel, "mode": mode, "type": "blob", "sha": sha}
+    for rel in fork_entries:
+        if rel not in target:
+            ops[rel] = {"path": rel, "mode": "100644", "type": "blob", "sha": None}
+
+    final_digest = digest_entries({p: {"sha": sha} for p, (_, sha) in target.items()})
     meta = {
         "upstreamCommit": upstream_sha,
         "rulesSha256": rules_digest,
         "rulesVersion": 2,
         "ruleCount": len(rules),
-        "contentDigest": expected_digest,
+        "contentDigest": final_digest,
         "patchedBy": "auto_patch_fork.py",
         "patchedAt": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
@@ -226,17 +235,20 @@ def main():
     meta_blob = U.api_request("POST", f_api + "/git/blobs", {
         "content": base64.b64encode(meta_bytes).decode("ascii"), "encoding": "base64"
     }, token=token)
-    entries[U.PATCH_META] = {"path": U.PATCH_META, "mode": "100644", "type": "blob", "sha": meta_blob["sha"]}
+    ops[U.PATCH_META] = {"path": U.PATCH_META, "mode": "100644", "type": "blob", "sha": meta_blob["sha"]}
 
-    print("目标文件 %d 个（其中补丁 %d 个，保留自有工具/工作流 %d 个）" % (
-        len(entries), len(patched), len(own_workflows)), flush=True)
+    own_files = [e for e in fork_tree["tree"]
+                 if e.get("type") == "blob" and U.is_own_tool(e["path"])]
+    print("差异条目 %d 个（补丁 %d 个，保留自有工具/工作流 %d 个）" % (
+        len(ops), len(patched), len(own_files)), flush=True)
     if args.dry_run:
         print("[dry-run] 未推送仓库", flush=True)
         summary("[dry-run] 上游 `%s`，补丁 %d 个，未推送。" % (upstream_sha[:12], len(patched)))
         return 0
 
+    head_commit = U.api_request("GET", f_api + "/git/commits/" + fork_head, token=token)
     new_tree = U.api_request("POST", f_api + "/git/trees", {
-        "tree": list(entries.values())
+        "base_tree": head_commit["tree"]["sha"], "tree": list(ops.values())
     }, token=token)
     commit = U.api_request("POST", f_api + "/git/commits", {
         "message": "Auto sync upstream %s + apply stats patch (%d rules)" % (upstream_sha[:12], len(rules)),
