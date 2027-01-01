@@ -1,0 +1,9 @@
+{
+  "upstreamCommit": "a9184eb59468c602cd5e4304404f060c9f431082",
+  "rulesSha256": "6127b93d7eaa19c2d865bec1f77dd5fe56349080ec3c40a489134df12a6ebdf2",
+  "rulesVersion": 2,
+  "ruleCount": 66,
+  "contentDigest": "bd28a1ce48b612cb5c87f4492c2cd1a64a70eff0c597433ef5b999e42ee6b995",
+  "patchedBy": "auto_patch_fork.py",
+  "patchedAt": "2027-01-01 02:14:35"
+}
