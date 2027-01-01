@@ -1,8 +1,8 @@
 {
-  "upstreamCommit": "84a447c7b8cde2d9e457a1837c290bf0dc3091d0",
+  "upstreamCommit": "a9184eb59468c602cd5e4304404f060c9f431082",
   "rulesSha256": "26d18debe2fc314f898d910ef18835330de4cff1bb883744583313888a8b78de",
   "rulesVersion": 2,
   "ruleCount": 66,
   "patchedBy": "update_apk.py",
-  "patchedAt": "2026-12-31 14:13:38"
+  "patchedAt": "2027-01-01 09:30:30"
 }
