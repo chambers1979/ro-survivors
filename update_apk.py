@@ -107,21 +107,36 @@ def github_token():
     tok = os.environ.get("GITHUB_TOKEN", "").strip()
     if tok:
         return tok
-    cred = subprocess.run(
-        ["git", "credential", "fill"],
-        input="protocol=https\nhost=github.com\n\n",
-        text=True, capture_output=True, check=False,
-    ).stdout
-    for line in cred.splitlines():
-        if line.startswith("password="):
-            tok = line.split("=", 1)[1].strip()
-            if tok:
-                return tok
-    raise RuntimeError("找不到 GitHub 凭证：请设置 GITHUB_TOKEN 或配置 git credential")
+    # gh CLI 的 token 会自动刷新，且不依赖 git credential manager 联网
+    try:
+        p = subprocess.run(["gh", "auth", "token"], text=True, capture_output=True,
+                           timeout=10, check=False)
+        if p.returncode == 0 and p.stdout.strip():
+            return p.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    env = dict(os.environ, GCM_INTERACTIVE="never", GIT_TERMINAL_PROMPT="0")
+    try:
+        cred = subprocess.run(
+            ["git", "credential", "fill"],
+            input="protocol=https\nhost=github.com\n\n",
+            text=True, capture_output=True, timeout=10, env=env, check=False,
+        ).stdout
+        for line in cred.splitlines():
+            if line.startswith("password="):
+                tok = line.split("=", 1)[1].strip()
+                if tok:
+                    return tok
+    except subprocess.TimeoutExpired:
+        pass
+    raise RuntimeError("找不到 GitHub 凭证：请设置 GITHUB_TOKEN、登录 gh 或配置 git credential")
+
+
+API_MIRROR_ONLY = False
 
 
 def api_request(method, path, data=None, token=None, timeout=90):
-    url = "https://api.github.com" + path
+    global API_MIRROR_ONLY
     headers = {
         "User-Agent": "ro-survivors-updater",
         "Accept": "application/vnd.github+json",
@@ -132,19 +147,33 @@ def api_request(method, path, data=None, token=None, timeout=90):
     body = json.dumps(data).encode("utf-8") if data is not None else None
     if body is not None:
         headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=body, headers=headers, method=method)
-    for attempt in range(3):
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
-                raw = r.read()
-                if r.headers.get("Content-Encoding", "").lower() == "gzip":
-                    raw = gzip.decompress(raw)
-                return json.loads(raw.decode("utf-8")) if raw else {}
-        except urllib.error.HTTPError as exc:
-            if exc.code in (500, 502, 503, 504) and attempt < 2:
-                time.sleep(1.5 * (attempt + 1))
-                continue
-            raise
+    urls = []
+    if not API_MIRROR_ONLY:
+        urls.append("https://api.github.com" + path)
+    urls.append("https://gh-proxy.com/https://api.github.com" + path)
+    for idx, url in enumerate(urls):
+        req = urllib.request.Request(url, data=body, headers=headers, method=method)
+        for attempt in range(3):
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
+                    raw = r.read()
+                    if r.headers.get("Content-Encoding", "").lower() == "gzip":
+                        raw = gzip.decompress(raw)
+                    return json.loads(raw.decode("utf-8")) if raw else {}
+            except urllib.error.HTTPError as exc:
+                if exc.code in (500, 502, 503, 504) and attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+                    continue
+                if idx == 0 and exc.code in (500, 502, 503, 504):
+                    break
+                raise
+            except (urllib.error.URLError, OSError, TimeoutError):
+                if idx == 0:
+                    API_MIRROR_ONLY = True
+                    print("api.github.com 直连不畅，后续统一走 gh-proxy.com 镜像", flush=True)
+                    break
+                raise
+    raise RuntimeError("GitHub API 直连与镜像均失败")
 
 
 RAW_MIRROR_ONLY = False

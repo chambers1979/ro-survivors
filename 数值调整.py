@@ -762,6 +762,40 @@ def _compat_rules():
         out.append({"name": "离线·" + fname, "file": fname, "pattern": "",
                     "replacement": json.dumps(cfg, ensure_ascii=False, indent=2),
                     "expect": 1, "kind": "whole"})
+
+    # 把原作「必须在线/注册账号」的功能在离线模式下全部放开：
+    # 保留 isStandaloneGame() 的本地存档/本地塔路由，只移除账号门槛，
+    # 排行榜与邮件改用本地存档数据，绝不发起真实网络请求。
+    js = "main-B5fPZH1M.js"
+    add("离线·天梯页签在离线模式可见", js,
+        r'Nt\("tk-nav"\)\.innerHTML=z\.filter\(entry=>!isStandaloneGame\(\)\|\|entry\.id!=="ladder"\)\.map\(',
+        'Nt("tk-nav").innerHTML=z.map(')
+    add("离线·无尽塔数据加载解除登录门槛", js,
+        r'i&&\(s1\(a\)\.then\(j=>\{o=j,_1\(j\.progress\.best\),C\(\)\},\(\)=>\{r=d\("No se puede consultar la torre ahora mismo\. Prueba dentro de un momento\."\),C\(\)\}\),E\(\)\)',
+        '(s1(a).then(j=>{o=j,_1(j.progress.best),C()},()=>{r=d("No se puede consultar la torre ahora mismo. Prueba dentro de un momento."),C()}),E())')
+    add("离线·无尽塔详情解除账号提示", js,
+        r'i\|\|U\.push\(d\("La Endless Tower necesita una cuenta registrada: el servidor comprueba cada partida para las puntuaciones\. Crea una o entra en la tuya desde la portada\."\)\)',
+        'if(!i&&!isStandaloneGame())U.push(d("La Endless Tower necesita una cuenta registrada: el servidor comprueba cada partida para las puntuaciones. Crea una o entra en la tuya desde la portada."))')
+    add("离线·无尽塔开始按钮不要求账号", js,
+        r'const z=Pu\(j\)&&D>0&&\(i\|\|!1\)',
+        'const z=Pu(j)&&D>0&&(i||isStandaloneGame())')
+    add("离线·天梯排行榜基于本地存档生成", js,
+        r'E=\(\)=>\{if\(isStandaloneGame\(\)\)return;x="",uB\(p\|\|"current",b\)\.then\(j=>\{v=j,p=j\.season,C\(\)\},\(\)=>\{x=d\("No se puede consultar el ladder ahora mismo\. Prueba dentro de un momento\."\),s==="ladder"&&C\(\)\}\)\}',
+        'E=()=>{if(isStandaloneGame()){const season=new Date().toISOString().slice(0,7);'
+        'const rows=Tn().filter(U=>!U.dev&&U.id!=="dev").map(U=>{const q=Xn(U);'
+        'return{name:U.name,job:U.job||U.promotion||"soul_linker",score:q.best||0,wave:q.reached||0}})'
+        '.sort((U,Y)=>Y.score-U.score||Y.wave-U.wave).map((U,Y)=>({...U,rank:Y+1}));'
+        'v={season,rows,me:rows};p=season;C();return}'
+        'x="",uB(p||"current",b).then(j=>{v=j,p=j.season,C()},()=>{x=d("No se puede consultar el ladder ahora mismo. Prueba dentro de un momento."),s==="ladder"&&C()})}')
+    add("离线·天梯详情解除账号提示", js,
+        r'\$=\(\)=>\{if\(!i\)\{Nt\("tk-detail"\)\.innerHTML=`<div class="info-panel">\$\{d\("El ladder es de las partidas comprobadas por el servidor: necesitas una cuenta registrada\."\)\}</div>`;return\}',
+        '$=()=>{if(!i&&!isStandaloneGame()){Nt("tk-detail").innerHTML=`<div class="info-panel">${d("El ladder es de las partidas comprobadas por el servidor: necesitas una cuenta registrada.")}</div>`;return}')
+    add("离线·邮件改为本地空箱", js,
+        r'async function hT\(\)\{if\(!en\(\)\)return null;try\{return await et\("GET","mail"\)\}catch\{return null\}\}',
+        'async function hT(){if(isStandaloneGame())return{mail:[],pending:0};if(!en())return null;try{return await et("GET","mail")}catch{return null}}')
+    add("离线·隐藏注册账号入口", js,
+        r'e\("pb-register"\)\.classList\.toggle\("hidden",!!c\)',
+        'e("pb-register").classList.toggle("hidden",!!c||isStandaloneGame())')
     return out
 
 
