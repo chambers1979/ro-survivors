@@ -1,9 +1,9 @@
 {
-  "upstreamCommit": "d45990759a15fcfaeaabcf57306ad417a379e7d6",
+  "upstreamCommit": "23a8ede43f3f252087d4da06663439f5a0301c98",
   "rulesSha256": "44ffdab708bc96804922b25f3894444b1b161db82d1826b8f679180803f281fd",
   "rulesVersion": 2,
   "ruleCount": 74,
-  "contentDigest": "f3c8715222a2caa4a127e837b204b8f4bb932a85eb0a7f19e2c53f38af6a6d61",
+  "contentDigest": "a48c1631b4f22b331eeb4837b8a0d80a49511b1237c27ec4228d5044fa53e111",
   "patchedBy": "auto_patch_fork.py",
-  "patchedAt": "2027-01-02 05:46:55"
+  "patchedAt": "2027-01-02 13:32:19"
 }
