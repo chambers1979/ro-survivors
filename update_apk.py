@@ -209,6 +209,20 @@ def is_protected(rel):
 # 步骤 1：同步上游 + 在自有仓库内应用数值补丁并提交
 # ---------------------------------------------------------------------------
 
+def read_remote_meta(f_api, fork_tree, token):
+    """读取自有仓库 main 上的 .ro-patch-meta.json，用于与云端 Actions 共享幂等状态。"""
+    entry = next((e for e in fork_tree["tree"]
+                  if e["path"] == PATCH_META and e.get("type") == "blob"), None)
+    if not entry:
+        return {}
+    try:
+        blob = api_request("GET", f_api + "/git/blobs/" + entry["sha"], token=token)
+        return json.loads(base64.b64decode(blob["content"]).decode("utf-8"))
+    except Exception as exc:  # noqa: BLE001
+        print("读取自有仓库补丁元数据失败（按首次同步处理）：%s" % exc, flush=True)
+        return {}
+
+
 def export_rules(config=None):
     CACHE.mkdir(parents=True, exist_ok=True)
     out = CACHE / "active-patch-rules.json"
@@ -334,17 +348,23 @@ def sync_upstream_to_fork(upstream_repo, fork_repo, branch, config=None, dry_run
 
     rules, rules_digest = export_rules(config)
 
-    # 幂等检查：自有仓库已含当前上游 + 相同规则，且没有需要重算的提交
+    # 幂等检查以远端 .ro-patch-meta.json 为准，兼容云端 Actions 与本地脚本交替运行
+    remote_meta = read_remote_meta(f_api, fork_tree, token)
+    fork_digest = hashlib.sha256(json.dumps(
+        sorted((p, e["sha"]) for p, e in fork_entries.items()),
+        ensure_ascii=False,
+    ).encode("utf-8")).hexdigest()
     last_push_file = CACHE / "last-fork-push.json"
     last_push = json.loads(last_push_file.read_text(encoding="utf-8")) if last_push_file.is_file() else {}
-    if last_push.get("forkCommit") == fork_head and last_push.get("upstreamCommit") == upstream_sha \
-            and last_push.get("rulesSha256") == rules_digest:
+    if (remote_meta.get("upstreamCommit") == upstream_sha
+            and remote_meta.get("rulesSha256") == rules_digest
+            and remote_meta.get("contentDigest") == fork_digest):
         print("自有仓库已是最新（含当前上游与数值补丁）：%s" % fork_head[:12], flush=True)
         return fork_head, upstream_sha
 
-    # 安全护栏：避免覆盖用户在 GitHub 网页上手工做的提交
-    if not force and fork_head != upstream_sha and last_push.get("forkCommit") and \
-            fork_head != last_push.get("forkCommit"):
+    # 安全护栏：仅拦截真正的手工提交，云端自动提交（auto_patch_fork.py）视为合法
+    if not force and remote_meta.get("patchedBy") not in ("auto_patch_fork.py", "update_apk.py") \
+            and last_push.get("forkCommit") and fork_head != last_push.get("forkCommit"):
         raise RuntimeError(
             "自有仓库 main 存在非本脚本提交（%s）。请确认是否放弃这些改动后加 --force 重试。"
             % fork_head[:12]

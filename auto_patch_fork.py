@@ -131,6 +131,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="只计算补丁结果，不推送仓库")
     ap.add_argument("--bootstrap", action="store_true",
                     help="仅把工作流与自动化脚本提交到自有仓库 main（不改游戏文件）")
+    ap.add_argument("--merge-history", action="store_true",
+                    help="即使内容已最新也重新提交一次，把上游历史并入父提交")
     args = ap.parse_args()
 
     token = U.github_token()
@@ -170,7 +172,8 @@ def main():
 
     rules, rules_digest = U.export_rules(args.config)
     last_meta = read_meta(f_api, fork_tree, token)
-    if (last_meta.get("upstreamCommit") == upstream_sha
+    if (not args.merge_history
+            and last_meta.get("upstreamCommit") == upstream_sha
             and last_meta.get("rulesSha256") == rules_digest
             and last_meta.get("contentDigest") == fork_digest):
         print("自有仓库已是最新：上游 %s + 数值规则 %s，无需提交。" % (
@@ -250,10 +253,13 @@ def main():
     new_tree = U.api_request("POST", f_api + "/git/trees", {
         "base_tree": head_commit["tree"]["sha"], "tree": list(ops.values())
     }, token=token)
+    # 第二父提交指向上游，把上游历史纳入自有仓库：网页不再显示「落后 N 个提交」，
+    # 也不会再触发 Sync fork 冲突；tree 仍由上面的「上游 + 数值补丁」决定
+    parents = [fork_head] if fork_head == upstream_sha else [fork_head, upstream_sha]
     commit = U.api_request("POST", f_api + "/git/commits", {
         "message": "Auto sync upstream %s + apply stats patch (%d rules)" % (upstream_sha[:12], len(rules)),
         "tree": new_tree["sha"],
-        "parents": [fork_head],
+        "parents": parents,
     }, token=token)
     U.api_request("PATCH", f_api + "/git/refs/heads/" + args.branch, {
         "sha": commit["sha"], "force": True
